@@ -14,6 +14,13 @@ On the bright side we also aren't simply going away. There is a certain secret p
 
 # BCX Changelog
 
+## 1.1.26
+
+[FIX] Stop clothing/body curses from looping on `Property.Difficulty` (#106)
+[FIX] Stop curses and imports from freezing the target (#107)
+[ADD] Add block_BCX_access_to_others rule (#91)
+[CHORE] Adapt BCX to the R135 font-size changes (#108)
+
 ## 1.1.25
 
 - [FIX] Fix a crash caused by old templates missing visibility/access

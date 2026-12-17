@@ -261,6 +261,7 @@ export function showErrorOverlay(
 	overlay.style.inset = "0px";
 	overlay.style.zIndex = "999999";
 	overlay.style.background = "#00000090";
+	overlay.style.fontSize = "medium";
 
 	// Nice window
 	const win = document.createElement("div");

@@ -360,6 +360,34 @@ export function j_WardrobeImportSelectionClothes(character: Character, data: str
 
 let j_WardrobeIncludeBinds = false;
 let j_WardrobeBindsAllowedCharacter = -1;
+let bcxAppearanceAction: "BCX_Import" | "BCX_Export" | null = null;
+
+const BCX_APPEARANCE_DROPDOWN_WIDTH = 325;
+const BCX_APPEARANCE_DROPDOWN_HEIGHT = 60;
+
+function bcxAppearanceDropdownRects(): { include: { x: number; y: number; w: number; h: number; }; exclude: { x: number; y: number; w: number; h: number; }; } | null {
+	if (!bcxAppearanceAction) return null;
+	const menu = AppearanceMenu as BCX_AppearanceMenuButtons[];
+	const idx = menu.findIndex(btn => btn === bcxAppearanceAction);
+	if (idx < 0) {
+		bcxAppearanceAction = null;
+		return null;
+	}
+	const btnX = 2000 - menu.length * 117 + 117 * idx;
+	const x = Math.max(0, Math.min(btnX + 90 - BCX_APPEARANCE_DROPDOWN_WIDTH, 2000 - BCX_APPEARANCE_DROPDOWN_WIDTH));
+	return {
+		include: { x, y: 120, w: BCX_APPEARANCE_DROPDOWN_WIDTH, h: BCX_APPEARANCE_DROPDOWN_HEIGHT },
+		exclude: { x, y: 190, w: BCX_APPEARANCE_DROPDOWN_WIDTH, h: BCX_APPEARANCE_DROPDOWN_HEIGHT },
+	};
+}
+
+function bcxAppearanceDropdownDraw(): void {
+	const rects = bcxAppearanceDropdownRects();
+	if (!rects) return;
+	DrawButton(rects.include.x, rects.include.y, rects.include.w, rects.include.h, "Include restraints", "White");
+	DrawButton(rects.exclude.x, rects.exclude.y, rects.exclude.w, rects.exclude.h, "Exclude restraints", "White");
+}
+
 // eslint-disable-next-line @typescript-eslint/no-unused-vars, prefer-const
 let j_ShowHelp = false;
 let holdingShift = false;
@@ -385,8 +413,8 @@ function PasteListener(ev: ClipboardEvent) {
 	}
 }
 
-async function doTheImport(C: Character, data: string) {
-	const importPromise: Promise<string | null> = useExtendedImport() ? openExtendedImport(C, data) : new Promise(() => j_WardrobeImportSelectionClothes(C, data, j_WardrobeIncludeBinds, allowMode));
+async function doTheImport(C: Character, data: string, includeBinds: boolean = j_WardrobeIncludeBinds, clothesOnly: boolean = false) {
+	const importPromise: Promise<string | null> = useExtendedImport() ? openExtendedImport(C, data, clothesOnly) : new Promise(() => j_WardrobeImportSelectionClothes(C, data, includeBinds, allowMode));
 	const res = await importPromise;
 	if (res) {
 		ToastManager.info(res);
@@ -490,7 +518,11 @@ export class ModuleWardrobe extends BaseModule {
 				return appearanceOverrideScreen.Run();
 			}
 
-			return next(args);
+			const ret = next(args);
+			if (bcxAppearanceAction && CharacterAppearanceMode === "" && DialogFocusItem == null && !Layering.IsActive()) {
+				bcxAppearanceDropdownDraw();
+			}
+			return ret;
 		});
 
 		hookFunction("WardrobeLoad", 2, (args, next) => {
@@ -499,25 +531,39 @@ export class ModuleWardrobe extends BaseModule {
 			return res;
 		});
 
-		async function BCXDoImport(char: Character) {
+		async function BCXDoImport(char: Character, includeBinds?: boolean) {
 			if (typeof navigator.clipboard.readText !== "function") {
 				ToastManager.info("Please press Ctrl+V");
 				return;
 			}
 			try {
 				const data = await navigator.clipboard.readText();
-				await doTheImport(char, data);
+				if (includeBinds === undefined) {
+					await doTheImport(char, data);
+				} else {
+					await doTheImport(char, data, includeBinds, !includeBinds);
+				}
 			} catch {
 				ToastManager.error("Failed to import");
 			}
 		}
 
-		async function BCXDoExport(char: Character) {
+		async function BCXDoExport(char: Character, includeBinds: boolean = j_WardrobeIncludeBinds) {
 			try {
-				await navigator.clipboard.writeText(j_WardrobeExportSelectionClothes(char, j_WardrobeIncludeBinds));
+				await navigator.clipboard.writeText(j_WardrobeExportSelectionClothes(char, includeBinds));
 				ToastManager.info("Copied to clipboard!");
 			} catch {
 				ToastManager.error("Failed to copy to clipboard");
+			}
+		}
+
+		function BCXAppearanceDropdownChoose(includeBinds: boolean): void {
+			const action = bcxAppearanceAction;
+			bcxAppearanceAction = null;
+			if (action === "BCX_Import") {
+				void BCXDoImport(CharacterAppearanceSelection, includeBinds);
+			} else if (action === "BCX_Export") {
+				void BCXDoExport(CharacterAppearanceSelection, includeBinds);
 			}
 		}
 
@@ -620,6 +666,22 @@ export class ModuleWardrobe extends BaseModule {
 				return appearanceOverrideScreen.Click();
 			}
 
+			if (bcxAppearanceAction) {
+				const rects = bcxAppearanceDropdownRects();
+				if (rects && MouseIn(rects.include.x, rects.include.y, rects.include.w, rects.include.h)) {
+					BCXAppearanceDropdownChoose(true);
+					return;
+				}
+				if (rects && MouseIn(rects.exclude.x, rects.exclude.y, rects.exclude.w, rects.exclude.h)) {
+					BCXAppearanceDropdownChoose(false);
+					return;
+				}
+				if (!MouseYIn(25, 90)) {
+					bcxAppearanceAction = null;
+					return;
+				}
+			}
+
 			return next(args);
 		});
 
@@ -692,6 +754,7 @@ export class ModuleWardrobe extends BaseModule {
 		});
 
 		hookFunction("AppearanceExit", 7, (args, next) => {
+			bcxAppearanceAction = null;
 			if (appearanceOverrideScreen) {
 				return appearanceOverrideScreen.Exit();
 			}
@@ -740,6 +803,8 @@ export class ModuleWardrobe extends BaseModule {
 			if (CharacterAppearanceMode === "" && (modStorage.showAppearanceImportButton ?? true)) {
 				const pasteIdx = menu.findIndex(btn => btn === "Paste");
 				menu.splice(pasteIdx + 1, 0, "BCX_Import", "BCX_Export");
+			} else {
+				bcxAppearanceAction = null;
 			}
 		});
 
@@ -749,10 +814,10 @@ export class ModuleWardrobe extends BaseModule {
 			for (let B = 0; B < menu.length; B++) {
 				if (MouseXIn(X + 117 * B, 90)) {
 					const Button = menu[B];
-					if (Button === "BCX_Import") {
-						void BCXDoImport(CharacterAppearanceSelection);
-					} else if (Button === "BCX_Export") {
-						void BCXDoExport(CharacterAppearanceSelection);
+					if (Button === "BCX_Import" || Button === "BCX_Export") {
+						bcxAppearanceAction = bcxAppearanceAction === Button ? null : Button;
+					} else if (bcxAppearanceAction) {
+						bcxAppearanceAction = null;
 					}
 				}
 			}
@@ -839,6 +904,7 @@ export class ModuleWardrobe extends BaseModule {
 		document.removeEventListener("paste", PasteListener);
 		document.removeEventListener("keydown", KeyChangeListener, { capture: true });
 		document.removeEventListener("keyup", KeyChangeListener, { capture: true });
+		bcxAppearanceAction = null;
 		setAppearanceOverrideScreen(null);
 		AppearanceMenuBuild(CharacterAppearanceSelection ?? Player, CharacterAppearanceSelectedGroup);
 	}

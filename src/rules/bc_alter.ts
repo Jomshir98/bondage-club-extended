@@ -885,29 +885,59 @@ export function initRules_bc_alter() {
 			},
 		},
 		load(state) {
+			const masked = new WeakMap<Element, { id: number; name: string; buttons: HTMLButtonElement[]; }>();
+			let lastRule = "";
+
+			const exceptions = () => state.isEnforced && Player.GetBlindLevel() >= 3 && FriendListModeIndex !== 1
+				? state.customData?.allowedMembers : undefined;
+
+			function updateRows() {
+				const allowed = exceptions();
+				lastRule = JSON.stringify(allowed ?? null);
+				document.querySelectorAll(".friend-list-row").forEach(row => {
+					const numberCell = row.querySelector(".MemberNumber");
+					const nameCell = row.querySelector(".MemberName");
+					if (!numberCell || !nameCell) return;
+
+					// Keep the search spans in newer friend lists.
+					const number = numberCell.querySelector(".friend-list-search-cell") ?? numberCell;
+					const name = nameCell.querySelector(".friend-list-search-cell") ?? nameCell;
+					const original = masked.get(number);
+					const id = original?.id ?? Number.parseInt(number.textContent ?? "", 10);
+					if (allowed && !allowed.includes(id)) {
+						if (original || !Number.isSafeInteger(id)) return;
+						const buttons = Array.from(row.querySelectorAll<HTMLButtonElement>(
+							'button.fl-online-friends-content, button[id^="friend-list-action-beep-"]'
+						)).filter(button => !button.disabled);
+						masked.set(number, { id, name: name.textContent ?? "", buttons });
+						for (const button of buttons) button.disabled = true;
+						number.textContent = "######";
+						name.textContent = "Someone";
+					} else if (original) {
+						number.textContent = String(original.id);
+						name.textContent = original.name;
+						for (const button of original.buttons) button.disabled = false;
+						masked.delete(number);
+					}
+				});
+			}
+
+			hookFunction("FriendListSearchByProperties", 1, (args, next) => {
+				updateRows();
+				return next(args);
+			});
 			hookFunction("FriendListLoadFriendList", 1, (args, next) => {
 				const ret = next(args);
-
-				const allowList = state.customData?.allowedMembers;
-				if (state.isEnforced && allowList && Player.GetBlindLevel() >= 3) {
-					document.querySelectorAll(".friend-list-row").forEach(row => {
-						// Check that all expected elements are present
-						const memberNumberEl = row.querySelector(".MemberNumber");
-						const memberNameEl = row.querySelector(".MemberName");
-						const beepButton = row.querySelector<HTMLButtonElement>("button.fl-online-friends-content");
-						if (!memberNumberEl || !memberNameEl || !beepButton) {
-							return;
-						}
-
-						const memberNumber = Number.parseInt(memberNumberEl.textContent ?? "nan", 10);
-						if (!allowList.includes(memberNumber)) {
-							beepButton.disabled = true;
-							memberNumberEl.textContent = "######";
-							memberNameEl.textContent = "Someone";
-						}
-					});
-				}
+				updateRows();
 				return ret;
+			});
+			hookFunction("FriendListDraw", 1, (args, next) => {
+				if (lastRule !== JSON.stringify(exceptions() ?? null)) {
+					const search = document.querySelector<HTMLInputElement>("#friend-list-search-input");
+					if (search) FriendListSearchByProperties(search.value);
+					else updateRows();
+				}
+				return next(args);
 			});
 		},
 	});
